@@ -1,0 +1,31 @@
+config_version=5
+
+[application]
+config/name="星际探索 · Star Drifter"
+config/description="驾驶自己的飞船探索未知星域，在途中接管航向、发现线索，并派遣船员登陆、改造和补给。"
+config/version="0.16.0"
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0.05, 0.08, 0.11, 1)
+config/quit_on_go_back=false
+config/features=PackedStringArray("4.6", "GL Compatibility")
+config/use_custom_user_dir=true
+config/custom_user_dir_name="StarDrifter"
+run/main_scene="res://main.tscn"
+config/icon="res://art/star_drifter.svg"
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=0
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="mobile"
+textures/default_filters/use_nearest_mipmap_filter=false
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0.025, 0.043, 0.047, 1)
+
+[input_devices]
+pointing/emulate_mouse_from_touch=true

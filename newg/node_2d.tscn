@@ -1,0 +1,11 @@
+[gd_scene format=3 uid="uid://ddpaa35pwqcvw"]
+
+[sub_resource type="SpriteFrames" id="SpriteFrames_y32ns"]
+
+[node name="Node2D" type="Node2D" unique_id=1464646334]
+
+[node name="Sprite2D" type="Sprite2D" parent="." unique_id=1505246271]
+
+[node name="AnimatedSprite2D" type="AnimatedSprite2D" parent="Sprite2D" unique_id=1156678523]
+sprite_frames = SubResource("SpriteFrames_y32ns")
+frame_progress = 0.9810945

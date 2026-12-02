@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "game_version": "0.15.0",
+  "engine": "Godot 4.6.1",
+  "fixtures": [{
+    "id": "signal-prepaid",
+    "file": "signal-prepaid.json",
+    "slot": "sandbox.json",
+    "source": "build/.qa/v016/archived-015-0d9d706b-23a0-40a0-9ce5-43b537e82142/StarDrifter/sandbox.json",
+    "source_log": "build/.qa/v016/archived-015-0d9d706b-23a0-40a0-9ce5-43b537e82142/StarDrifter/dev_activity/2026-11-22T15-49-47-65580-09647b82.jsonl",
+    "save_written_seq": 15,
+    "sha256": "88bc33c844ae837951ec510968702b4e9e49658679426bc98054fd5324762693",
+    "checks": {"/expedition/seed":3188,"/expedition/port":"origin","/expedition/dest":"planet","/expedition/flight":5.35,"/expedition/ship_time":0.25,"/expedition/freight/kind":"signal","/expedition/freight/destination":"planet","/expedition/freight/delivered":0,"/voyage/fuel":20,"/voyage/reserve_fuel":25},
+    "expect": ["继续沙盒完成已预付的航程并抵达紫砂星，主油箱维持 20。重新读档后可按原约派队登陆采硅晶。"]
+  }]
+}

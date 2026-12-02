@@ -1,0 +1,230 @@
+{
+  "schema": 1,
+  "game_version": "0.14.0",
+  "engine": "Godot 4.6.1",
+  "platform": "Windows",
+  "usage": "file 相对于本清单。source 和 source_log 相对于工作区根目录。checks 的键为 JSON Pointer，值为迁移前核验值。用工作副本按 slot 指定的文件名放入隔离测试配置中的 StarDrifter 目录。expect 在继续游戏时检验，不要求转换后的新档沿用旧 JSON 路径。",
+  "provenance": "前四份来自 build/.qa/v014 隔离归档，施工样本由 build/.qa/ai-stages/active-construction 的驱动使用 0.14.0 工程正常开局、校准、停靠、建造并暂停存档，再用独立副本从主菜单继续到完工。SHA-256 已与各会话的 start.version、save.written 和实际源文件核对。游戏发行版本取自会话，存档中的 version=1 是数据结构版本。",
+  "fixtures": [
+    {
+      "id": "pristine-start",
+      "file": "pristine-start.json",
+      "slot": "sandbox.json",
+      "source": "build/.qa/v015/old-start/StarDrifter/sandbox.json",
+      "source_log": "build/.qa/v015/old-start/StarDrifter/dev_activity/2026-11-22T15-29-05-22812-2fbaedb1.jsonl",
+      "save_written_seq": 8,
+      "sha256": "538855ecc85b74a9f53e39e73b292ffdc47bacc06d2a696847b1403d37373581",
+      "checks": {"/expedition/seed":3188,"/expedition/port":"dock","/expedition/freight":{},"/voyage/fuel":100.0},
+      "expect": ["从继续沙盒进入旧母港，保留首次接单与旧航线。"]
+    },
+    {
+      "id": "freight-complete",
+      "description": "最终 Windows 开发包，三批货物已签收",
+      "slot": "sandbox.json",
+      "source": "build/.qa/v014/journey/native/final/StarDrifter/sandbox.json",
+      "source_log": "build/.qa/v014/journey/native/final/StarDrifter/dev_activity/2026-11-22T02-06-12-60840-e962c7b1.jsonl",
+      "save_written_seq": 304,
+      "sha256": "b796a0564d491eafd5d176f60ce9be00f469bd25a9d7cbfca819371f9ea4cfd3",
+      "checks": {
+        "/version": 1,
+        "/expedition/seed": 3188,
+        "/expedition/port": "wreck",
+        "/expedition/operations/bulk_completed": true,
+        "/expedition/freight": {},
+        "/expedition/freight_coach": "off",
+        "/voyage/materials/ore": 1,
+        "/voyage/parts": 60
+      },
+      "expect": [
+        "迁移后保持委托已完成和首单教学已结束。两次重载均不重复支付或补发首单。",
+        "散货仍有 1 铁，零件仍为 60。"
+      ],
+      "source_receipts": [
+        {
+          "seq": 133,
+          "quantity": 12,
+          "delivered": 12
+        },
+        {
+          "seq": 225,
+          "quantity": 12,
+          "delivered": 24
+        },
+        {
+          "seq": 298,
+          "quantity": 8,
+          "delivered": 32
+        }
+      ],
+      "file": "freight-complete.json"
+    },
+    {
+      "id": "flight-prepaid",
+      "description": "旧航段刚起航，旧引擎已经扣除全程燃料",
+      "slot": "sandbox.json",
+      "source": "build/.qa/v014/task-ui/profile-216f9a6c-8b39-41aa-a992-e1406a04698c/StarDrifter/sandbox.json.bak",
+      "source_log": "build/.qa/v014/task-ui/profile-216f9a6c-8b39-41aa-a992-e1406a04698c/StarDrifter/dev_activity/2026-11-22T01-59-55-36152-e01194fb.jsonl",
+      "save_written_seq": 29,
+      "sha256": "7c3a16a0182071bd9285a934182c8fb95579d35d6d1841bd7cae284b743bcf39",
+      "checks": {
+        "/version": 1,
+        "/expedition/port": "dock",
+        "/expedition/dest": "moon",
+        "/expedition/flight": 5.12,
+        "/expedition/duration": 5.12,
+        "/expedition/freight/aboard": 2,
+        "/expedition/freight/delivered": 0,
+        "/voyage/materials/ore": 3,
+        "/voyage/fuel": 93
+      },
+      "expect": [
+        "以 93 燃料和 2 单位封装铁继续旧航段。抵达原目标前不重复征收该段航行燃料。",
+        "散货 3 铁和封装 2 铁互不重复。抵达与探索记录各提交一次。"
+      ],
+      "file": "flight-prepaid.json"
+    },
+    {
+      "id": "surface-escort",
+      "description": "正在护送伤员，9 单位铁尚在登陆艇样品清单",
+      "slot": "sandbox.json",
+      "source": "build/.qa/v014/journey/rescue/profile-ff1c8156-9866-4c46-a7d8-6f6f53aef439/StarDrifter/sandbox.json.bak",
+      "source_log": "build/.qa/v014/journey/rescue/profile-ff1c8156-9866-4c46-a7d8-6f6f53aef439/StarDrifter/dev_activity/2026-11-22T02-00-01-31612-927a9acb.jsonl",
+      "save_written_seq": 70,
+      "sha256": "865ef74ed8221a75b609861efaa63b210fa0155c8ba4b33da5b48d89c18847a7",
+      "checks": {
+        "/version": 1,
+        "/expedition/landed": true,
+        "/expedition/port": "moon",
+        "/expedition/cargo/ore": 9,
+        "/expedition/team/0/phase": "aboard",
+        "/expedition/team/1/phase": "carrying",
+        "/expedition/team/1/patient": 2,
+        "/expedition/team/2/status": "injured",
+        "/voyage/away_team": [
+          0,
+          1,
+          2
+        ],
+        "/voyage/materials/ore": 0
+      },
+      "expect": [
+        "载入后船员 1 继续护送船员 2。保持旧登陆地点、护送关系和队伍进度。",
+        "成功对接后才把 9 铁加到散货，并仅收治一次。同一次卸货与收治在重载时不能重复。"
+      ],
+      "file": "surface-escort.json"
+    },
+    {
+      "id": "care-and-sealed-cargo",
+      "description": "伤员留舰治疗，刚封装首批铁矿",
+      "slot": "sandbox.json",
+      "source": "build/.qa/v014/task-ui/visual/profile-8cacbca3-cb52-4c66-8f57-565eb413bfd4/StarDrifter/sandbox.json",
+      "source_log": "build/.qa/v014/task-ui/visual/profile-8cacbca3-cb52-4c66-8f57-565eb413bfd4/StarDrifter/dev_activity/2026-11-22T02-00-14-50072-2de531c4.jsonl",
+      "save_written_seq": 91,
+      "sha256": "e62793830ffd51b265793dfc5f5a66e153c23f6e92163f620d770a712d87cea9",
+      "checks": {
+        "/version": 1,
+        "/expedition/landed": false,
+        "/expedition/port": "moon",
+        "/expedition/freight/aboard": 9,
+        "/expedition/freight/delivered": 0,
+        "/expedition/last_team/2/status": "escorted",
+        "/expedition/last_team/2/rescuer": 1,
+        "/voyage/crew/2/care/case_id": "2-1",
+        "/voyage/crew/2/care/remaining": 27.7666666666668,
+        "/voyage/materials/ore": 0,
+        "/voyage/away_team": []
+      },
+      "expect": [
+        "读档后保留伊莎的原治疗病例和剩余工作量；在她康复前只能派出其余两人，康复后可恢复三人。",
+        "保留 9 单位已封装铁与 0 单位散铁。找到旧收货点或其映射后能交付该批次，不能重复收款。"
+      ],
+      "file": "care-and-sealed-cargo.json"
+    },
+    {
+      "id": "active-construction",
+      "description": "母港已付料的货架施工，工程师已到场，暂停在完成前。",
+      "slot": "sandbox.json",
+      "source": "build/.qa/ai-stages/active-construction/record-ad7d2d15-c807-4e5a-ba19-136a1e0ed957/StarDrifter/sandbox.json",
+      "source_log": "build/.qa/ai-stages/active-construction/record-ad7d2d15-c807-4e5a-ba19-136a1e0ed957/StarDrifter/dev_activity/2026-11-22T15-01-57-58336-dde3a198.jsonl",
+      "save_written_seq": 28,
+      "sha256": "5538a462845bcde3cdc663d71f058609ef48bbdda018d17fc56cb9be8dd50777",
+      "checks": {
+        "/version": 1,
+        "/expedition/sector": "0,0",
+        "/expedition/port": "dock",
+        "/expedition/docked": true,
+        "/voyage/paused": true,
+        "/voyage/modules/14/id": "rack",
+        "/voyage/modules/14/uid": 15,
+        "/voyage/modules/14/x": 2,
+        "/voyage/modules/14/y": 0,
+        "/voyage/modules/14/site": {
+          "builder": 0,
+          "payment": "parts",
+          "seconds": 3.3,
+          "work": 0.6
+        },
+        "/voyage/crew/0/job": "build",
+        "/voyage/crew/0/build_xp": 6,
+        "/voyage/parts": 15
+      },
+      "expect": [
+        "按继续沙盒载入时原货架、建造者和已付料的工时都保留，显式取消暂停后继续原工单。",
+        "完成后原 UID 的货架进入所在舱室的模块列表且可用，零件仍为 15，原建造者经验从 6 变为 7。"
+      ],
+      "resume_evidence": {
+        "profile_log": "build/.qa/ai-stages/active-construction/resume-4fd9fd23-0e91-4b72-b011-7996f2fc77b0/resume.log",
+        "activity_log": "build/.qa/ai-stages/active-construction/resume-4fd9fd23-0e91-4b72-b011-7996f2fc77b0/StarDrifter/dev_activity/2026-11-22T15-02-15-49020-6358e177.jsonl",
+        "save_read_seq": 5,
+        "completed_sha256": "5117c9e42b271658378e7dc3c5ad7002f31c3663ddd962bb28727dd85e682ffa"
+      },
+      "file": "active-construction.json"
+    }
+  ],
+  "optional_archive_sources": [
+    {
+      "id": "chapter-reactor",
+      "description": "教程中，两名船员正在启动反应堆",
+      "slot": "save.json",
+      "source": "build/.qa/v014/tests/StarDrifter-first-voyage-26cea269-af45-40c5-bbf0-70664e44f42b/chapter_command_ui_test/StarDrifter/save.json",
+      "source_log": "build/.qa/v014/tests/StarDrifter-first-voyage-26cea269-af45-40c5-bbf0-70664e44f42b/chapter_command_ui_test/StarDrifter/dev_activity/2026-11-22T02-06-08-59536-f3d38aff.jsonl",
+      "save_written_seq": 44,
+      "sha256": "9436b4d3e4061f2dd558157817c06f53b0edf30031b54f7389b743609079fc8d",
+      "checks": {
+        "/version": 1,
+        "/stage": 1,
+        "/status": "running",
+        "/objective": "启动反应堆",
+        "/crew/0/job": "start",
+        "/crew/1/job": "assist"
+      },
+      "expect": [
+        "继续章节槽可恢复两人的反应堆工作，不生成新无尽存档。"
+      ]
+    },
+    {
+      "id": "freight-last-batch",
+      "description": "已签收 24，封装了最后 8 单位",
+      "slot": "sandbox.json",
+      "source": "build/.qa/v014/journey/calibrate/profile-1f970bdd-7fbb-42d3-a442-561e230d7dd7/StarDrifter/sandbox.json.bak",
+      "source_log": "build/.qa/v014/journey/calibrate/profile-1f970bdd-7fbb-42d3-a442-561e230d7dd7/StarDrifter/dev_activity/2026-11-22T02-03-15-29684-26c06e6c.jsonl",
+      "save_written_seq": 295,
+      "sha256": "1a9faa0945fc135a1651942b2e40e71d07b822b605fe31d410ccf9f7212a4cb7",
+      "checks": {
+        "/version": 1,
+        "/expedition/freight/aboard": 8,
+        "/expedition/freight/delivered": 24,
+        "/expedition/freight/material": "ore"
+      },
+      "expect": [
+        "在旧收货点完成最后 8 单位，累计达 32；只发放一次结清奖励。"
+      ]
+    }
+  ],
+  "not_captured": [
+    {
+      "id": "new-game",
+      "action": "空存档用例直接从无任何存档文件的独立配置启动。"
+    }
+  ]
+}

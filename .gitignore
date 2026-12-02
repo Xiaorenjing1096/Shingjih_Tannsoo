@@ -1,0 +1,19 @@
+# 默认忽略全部构建产物，只保留已验收预览和快速入门
+/build/*
+!/build/previews/
+!/build/previews/**
+!/build/StarDrifter-Quickstart.pdf
+
+# Godot 编辑器生成内容
+/newg/.godot/
+/newg/android/
+
+# 本地日志和导出时排除的参考图片
+/terminal-parse.local.log
+/newg/download.png
+/newg/9602c94e-f5c0-4fa1-9843-b69e1e4a1ee6.png
+
+# 操作系统临时文件
+Thumbs.db
+.DS_Store
+*.tmp
