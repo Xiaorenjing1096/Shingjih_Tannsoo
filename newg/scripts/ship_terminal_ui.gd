@@ -6,6 +6,8 @@ const Field=preload("res://scripts/field_ui.gd")
 const Medical=preload("res://scripts/ship_medical.gd")
 const Duties=preload("res://scripts/ship_duties.gd")
 const FlightPlan=preload("res://scripts/flight_plan_ui.gd")
+const Calendar=preload("res://scripts/game_calendar.gd")
+const Construction=preload("res://scripts/construction_rules.gd")
 const FEATURES={"tasks":["舰务任务","workshop"],"crew":["船员","crew"],"cargo":["我的货仓","rack"],"plan":["航行计划表","map"],"refit":["甲板改造","hull"],"log":["航行日志","blueprint"]}
 const RESOURCES={"parts":["零件","parts"],"fuel":["燃料","fuel"],"power":["电力","power"],"oxygen":["氧气","oxygen"],"food":["食物","food"]}
 const DEFAULTS=["tasks","crew","cargo"]
@@ -41,6 +43,8 @@ var resource_key:=""
 var pinned_resource:=""
 var pause_button:Button
 var speed_button:Button
+var calendar_label:Label
+var depart_button:Button
 var footer_slots:HBoxContainer
 var resource_labels:Dictionary={}
 var last_stamp:=""
@@ -89,6 +93,7 @@ func build(base:VBoxContainer) -> void:
 	if page=="plan" and ui.tab!="map":page=""
 	if page=="refit" and ui.tab!="deck":page=""
 	if ui.tab=="surface" and page=="":page="field"
+	if not ship.get("time_started",true) and page=="":page="prepare"
 	resource_labels.clear()
 	resource_key="";pinned_resource="";tile_panel=null;resource_tip=null;tip_label=null
 	var head=host.row(base,5)
@@ -101,8 +106,15 @@ func build(base:VBoxContainer) -> void:
 		button(head,entry[1],func():
 			page="plan" if id=="map" else ("field" if id=="surface" else "")
 			ui.show_tab(id),entry[2],id==ui.tab)
+	calendar_label=host.label(head,"",12,SOFT,true)
+	calendar_label.set_meta("game_calendar",true)
+	calendar_label.tooltip_text="游戏内 24 小时 = 现实 20 分钟（1×）"
+	depart_button=button(head,"开始航行",start_flight)
+	depart_button.set_meta("preflight_start",true)
 	pause_button=button(head,"暂停",func():ui.apply_model("pause"))
+	pause_button.set_meta("terminal_pause",true)
 	speed_button=button(head,"1×",ui.cycle_speed)
+	speed_button.set_meta("terminal_speed",true)
 	button(head,"菜单",ui.menu)
 	var body=host.row(base,5)
 	host.expand(body,true)
@@ -131,10 +143,13 @@ func build(base:VBoxContainer) -> void:
 				else:ui.board.zoom_by(z))
 	display_notice=host.paragraph(scene_overlay,"",13,GOLD)
 	display_notice.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	display_notice.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	display_notice.offset_left=10
-	display_notice.offset_top=-30
+	display_notice.autowrap_mode=TextServer.AUTOWRAP_OFF
+	display_notice.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	display_notice.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	display_notice.offset_left=170
+	display_notice.offset_top=8
 	display_notice.offset_right=-8
+	display_notice.offset_bottom=33
 	drawer=host.panel(body,BG,LINE,7,7)
 	resize_drawer()
 	base.resized.connect(resize_drawer)
@@ -232,6 +247,9 @@ func pin(id:String,index:int) -> void:
 	readouts()
 
 func open(id:String) -> void:
+	if id=="cargo":ui.model.mark_setup("resources_seen")
+	if id=="refit":ui.model.mark_setup("refit_seen")
+	if id in ["cargo","refit"]:ui.store()
 	page=id;pinning=""
 	if (id=="plan" and ui.tab!="map") or (id=="refit" and ui.tab!="deck"):
 		ui.show_tab("map" if id=="plan" else "deck")
@@ -291,6 +309,8 @@ func leave_resource(id:String) -> void:
 	if pinned_resource=="" and resource_key==id:hide_resource()
 
 func toggle_resource(id:String) -> void:
+	ui.model.mark_setup("resources_seen")
+	ui.store()
 	if pinned_resource==id:hide_resource();return
 	pinned_resource=id
 	show_resource(id)
@@ -356,8 +376,17 @@ func readouts() -> void:
 	if not is_instance_valid(pause_button):return
 	for id in resource_labels:
 		resource_labels[id].text="%s %d%s"%[RESOURCES[id][0],roundi(ship[id]),"%" if id in ["fuel","power","oxygen"] else ""]
-	pause_button.text="继续" if ship.paused else "暂停"
+	pause_button.text="暂停" if not bool(ship.get("time_started",true)) else ("继续" if ship.paused else "暂停")
 	speed_button.text="%d×"%ship.speed
+	var started:bool=bool(ship.get("time_started",true))
+	calendar_label.text=Calendar.compact(float(ship.get("calendar_seconds",Calendar.START_SECONDS))) if started else "首航准备  ·  时间暂停"
+	pause_button.disabled=not started
+	speed_button.disabled=not started
+	depart_button.visible=not started and bool(ship.get("shipboard_work",false))
+	if depart_button.visible:
+		var reason:String=ui.model.time_ready_reason()
+		depart_button.disabled=reason!=""
+		depart_button.tooltip_text="完成首航准备后开始计时。" if reason!="" else "开始首航计时"
 	if is_instance_valid(tip_label):tip_label.text=resource_text(resource_key)
 	if is_instance_valid(live_status) and page=="issue":
 		var order:Dictionary=ui.model.work_order(issue_id)
@@ -368,7 +397,8 @@ func readouts() -> void:
 	if page=="plan" and ui.route.free_enabled():FlightPlan.update(self)
 	if ui.notice!=notice_seen:
 		notice_seen=ui.notice;notice_until=Time.get_ticks_msec()+4700
-	display_notice.text=notice_seen if Time.get_ticks_msec()<notice_until and not guide_badge.visible else ""
+	var guide_active:bool=is_instance_valid(host.coach) and host.coach.target.has_area()
+	display_notice.text=notice_seen if Time.get_ticks_msec()<notice_until and not guide_badge.visible and not guide_active else ""
 	if is_instance_valid(host.desk):
 		host.desk.refresh_readouts()
 		if host.desk.windows.has("refit"):ui.Refits.refresh(ui)
@@ -378,7 +408,7 @@ func refresh(force:bool=false) -> void:
 	drawer.visible=page!=""
 	if page=="":return
 	var e:Dictionary=ui.route.data
-	var state:Array=[page,issue_id,pinning]
+	var state:Array=[page,issue_id,pinning,ship.get("time_started",true),ship.get("setup",{}),ship.get("calendar_seconds",0.0)]
 	match page:
 		"tasks","issue","crew":
 			for order in ui.model.work_orders():
@@ -412,6 +442,7 @@ func refresh(force:bool=false) -> void:
 		host.label(head,FEATURES[page][0],17,MINT);host.spring(head)
 		button(head,"固定",func():pinning=page;refresh(true)).tooltip_text="固定到快捷位"
 	match page:
+		"prepare":prepare()
 		"menu":
 			host.label(content,"完整功能菜单",18,MINT)
 			host.paragraph(content,"从右侧选择功能。长按图标拖到底部，可替换快捷位。",14,SOFT)
@@ -428,6 +459,45 @@ func refresh(force:bool=false) -> void:
 		"plan":plan()
 		"field":ui.surface_side()
 	scroll.set_deferred("scroll_vertical",y)
+
+func prepare() -> void:
+	host.label(content,"首航准备",19,host.MINT)
+	host.paragraph(content,"时间目前冻结。这里没有预建舱室或甲板。先在黑色网格上画出一小片船体，再把床和设备自由摆进去。",13,SOFT)
+	var setup:Dictionary=ship.get("setup",{})
+	var beds:int=0
+	for item in ship.modules:
+		if item.id=="bed" and not item.has("site"):beds+=1
+	host.divider(content)
+	for row_data in [
+		["refit_seen","打开甲板改造","选择铺甲板、设备或外饰"],
+		["deck_built","画出第一片甲板","从任意位置起步，后续甲板需要连成一片"],
+		["beds","放下三张初始床","床已计入库存，不需要额外零件"]
+	]:
+		var key:String=row_data[0]
+		var done:bool=beds>=3 if key=="beds" else bool(setup.get(key,false))
+		var mark: String = "✓" if done else "○"
+		var color: Color = host.MINT if done else host.GOLD
+		host.paragraph(content,"%s  %s\n%s"%[mark,row_data[1],row_data[2]],13,color)
+	host.divider(content)
+	host.label(content,"开局库存",14,host.GOLD)
+	for id in ["parts","fuel","power","oxygen","food"]:
+		host.label(content,"%s   %d%s"%[RESOURCES[id][0],roundi(float(ship[id])),"%" if id in ["fuel","power","oxygen"] else ""],13,SOFT)
+	host.label(content,"其余基础设备   各库存 1 台",13,host.MINT)
+	host.label(content,"初始床   %d / 3"%beds,13,host.GOLD if beds<3 else host.MINT)
+	var shortcuts: HBoxContainer = host.row(content,5)
+	button(shortcuts,"查看我的货仓",open.bind("cargo"),"rack")
+	button(shortcuts,"打开甲板改造",open.bind("refit"),"hull")
+	var reason:String=ui.model.time_ready_reason()
+	if reason!="":host.paragraph(content,reason,13,WARN)
+	var start=button(content,"开始首航计时",start_flight,"map",true)
+	start.set_meta("preflight_start",true)
+	start.disabled=reason!=""
+
+func start_flight() -> void:
+	if not ui.apply_model("start_time"):return
+	page=""
+	ui.store()
+	refresh(true)
 
 func work_state(o:Dictionary) -> String:
 	match o.state:
@@ -609,15 +679,22 @@ func refit() -> void:
 	var tabs=host.row(content,3)
 	for item in [["structure","结构"],["devices","设备"],["decor","外饰"]]:
 		var key:String=item[0]
-		button(tabs,item[1],func():refit_group=key;refresh(true),"",refit_group==key)
-	var payments=host.row(content,3)
-	for mode in ["parts","materials"]:
-		var method:String=mode
-		var choose=button(payments,"零件" if mode=="parts" else "勘探原料",func():
-			ui.model.set_build_payment(method);ui.sync_board();ui.store();refresh(true),"",ship.build_payment==method)
-		choose.set_meta("build_payment",mode)
+		var tab=button(tabs,item[1],func():
+			refit_group=key
+			refresh(true)
+			if is_instance_valid(scroll):scroll.set_deferred("scroll_vertical",0),"",refit_group==key)
+		tab.set_meta("build_group",key)
+	if refit_group!="devices":
+		var payments=host.row(content,3)
+		for mode in ["parts","materials"]:
+			var method:String=mode
+			var choose=button(payments,"零件" if mode=="parts" else "勘探原料",func():
+				ui.model.set_build_payment(method);ui.sync_board();ui.store();refresh(true),"",ship.build_payment==method)
+			choose.set_meta("build_payment",mode)
+	else:
+		host.paragraph(content,"设备造价同时消耗零件与勘探原料；标记为库存的设备优先免费放置。",13,MINT)
 	if ui.tool in ["hull","door","wall","install"]:
-		var bill:Dictionary=ui.model.build_cost(ui.tool,ui.module_id)
+		var bill:Dictionary=ui.model.build_cost(ui.tool,ui.module_id,1,"combined" if ui.tool=="install" else "")
 		host.paragraph(content,"用料  "+ui.model.cost_text(bill),13,GOLD)
 		var inventory:Dictionary=ship.materials.duplicate()
 		inventory.parts=ship.parts
@@ -625,6 +702,13 @@ func refit() -> void:
 		if shortage!="":host.paragraph(content,shortage,13,WARN)
 	if ui.tool!="inspect":
 		host.paragraph(content,str(ui.TOOLS.get(ui.tool,ui.tool))+"  ·  "+str(ui.HINTS.get(ui.tool,"")),13,GOLD)
+		if ui.tool=="hull":
+			var shape=button(content,"切换到逐格铺设" if ui.rectangle else "框选矩形铺设",func():
+				ui.rectangle=not ui.rectangle
+				ui.anchor=Vector2i(-9999,-9999)
+				ui.sync_board()
+				refresh(true))
+			shape.set_meta("build_shape_toggle",true)
 		button(content,"结束工具",ui.select_tool.bind("inspect"))
 	var grid:=GridContainer.new()
 	grid.columns=2;content.add_child(grid)
@@ -632,6 +716,8 @@ func refit() -> void:
 	for key in choices:
 		var id:String=key
 		var label:String=choices[id].name if refit_group=="devices" else str(choices[id])
+		var stock:int=ui.model.module_stock_count(id) if refit_group=="devices" else 0
+		if stock>0:label+=" · 库存×%d"%stock
 		var fn:Callable
 		match refit_group:
 			"devices":fn=ui.select_tool.bind("install",id)
@@ -642,7 +728,19 @@ func refit() -> void:
 		b.add_theme_constant_override("icon_max_width",26)
 		b.custom_minimum_size=Vector2(75,50);b.add_theme_font_size_override("font_size",12)
 		b.set_meta("terminal_build",id)
-		if refit_group=="devices":b.tooltip_text=ui.model.cost_text(ui.model.build_cost("install",id))
+		if refit_group=="devices":
+			var builder:int=ui.model.best_builder(id)
+			var bill:Dictionary=ui.model.build_cost("install",id,1,"combined")
+			var inventory:Dictionary=ship.materials.duplicate()
+			inventory.parts=ship.parts
+			var shortage:String=ui.model.DockWorkshop.material_error(inventory,bill)
+			var ready:bool=stock>0 or shortage==""
+			var level_text:String="工人建造 Lv%d"%Construction.required(id)
+			b.disabled=builder<0 or not ready
+			if stock>0:b.tooltip_text="%s · 已有库存 %d 台，放置不消耗资源。"%[level_text,stock]
+			elif builder<0:b.tooltip_text="%s · 当前没有等级达标且可到场的工人。"%level_text
+			elif shortage!="":b.tooltip_text="%s · %s"%[level_text,shortage]
+			else:b.tooltip_text="%s · %s"%[level_text,ui.model.cost_text(bill)]
 	if refit_group=="decor":
 		var colors=host.row(content,3)
 		for value in ui.model.PAINTS:

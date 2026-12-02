@@ -9,6 +9,10 @@ func play() -> void:
 	game=load("res://main.tscn").instantiate();root.add_child(game);await frames(5)
 	game.sound.enabled=false;game.sound.music=false
 	if not await press("教学章节") or not await press("第一章"):return
+	if not expect(game.mode=="story" and game.opening_story!=null,"chapter new game opens story primer"):return
+	for page in 3:
+		game.opening_story.next_page()
+		await frames(2)
 	if not await press("舰务任务") or not await press("","ship_duty","engineering"):return
 	if not expect(game.sim.state.duty=="engineering" and not game.blocking_dialog(),"nonmodal chapter duty controls"):return
 	if not await press("关闭"):return

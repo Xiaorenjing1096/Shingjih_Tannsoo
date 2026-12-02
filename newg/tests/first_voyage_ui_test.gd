@@ -36,7 +36,7 @@ func tap(point:Vector2) -> void:
 	taps+=1
 
 func press(prefix:String,meta:String="",value:Variant=null) -> bool:
-	var scope:Node=game.overlay if is_instance_valid(game.overlay) else game.page
+	var scope:Node=game.overlay if is_instance_valid(game.overlay) and game.overlay.is_visible_in_tree() else game.page
 	for button in scope.find_children("*","Button",true,false):
 		if button.disabled or not button.is_visible_in_tree() or button.is_queued_for_deletion():continue
 		if meta!="":

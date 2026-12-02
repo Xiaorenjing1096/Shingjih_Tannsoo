@@ -106,6 +106,8 @@ func check_sample() -> void:
 	var own:Dictionary=ship.preview_blueprint(stock)
 	check(own.ok and int(own.get("cost",-1))==0 and not own.has("plan"),"preview original chartered ship for zero: "+str(own))
 	check(before==ship.data,"preview has no side effects")
+	ship.data.materials={"ore":100,"ice":100,"silica":100,"fiber":100}
+	before=ship.data.duplicate(true)
 	var sample:=FileAccess.get_file_as_string(SAMPLE)
 	var review:Dictionary=ship.preview_blueprint(sample)
 	if not check(review.ok,"shipped sample parses on the starter layout: "+str(review)):return

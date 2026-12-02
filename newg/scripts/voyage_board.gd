@@ -6,6 +6,7 @@ signal cell_action(cell: Vector2i, edge: String, secondary: bool)
 signal cell_hovered(cell: Vector2i, edge: String, reason: String)
 signal rotation_changed(rotation: int)
 signal issue_requested(id: String)
+signal line_action(start: Vector2i, finish: Vector2i)
 
 const MACHINE_ATLAS := preload("res://art/ship_machines.png")
 const CREW_ATLAS := preload("res://art/ship_crew.png")
@@ -56,6 +57,10 @@ var _pointer := Vector2(-99999,-99999)
 var _pointer_on := false
 var _mouse_down := false
 var _pan := false
+var _build_drag_pending := false
+var _line_drag := false
+var _drag_start := INVALID
+var _drag_end := INVALID
 var _press_pos := Vector2.ZERO
 var _press_time := 0.0
 var _last_pos := Vector2.ZERO
@@ -105,6 +110,10 @@ func set_tool(kind: String, blueprint: String = "", turns: int = 0, uid: int = -
 	item_id = blueprint
 	rotation_quarters = posmod(turns,4)
 	move_uid = uid
+	_build_drag_pending=false
+	_line_drag=false
+	_drag_start=INVALID
+	_drag_end=INVALID
 	if is_instance_valid(_issues): _issues.sync_orders()
 	if kind != "hull": clear_anchor()
 	_sync_pointer(true)
@@ -295,8 +304,16 @@ func _gui_input(event: InputEvent) -> void:
 		_pointer=event.position
 		_pointer_on=true
 		if _mouse_down:
-			if _press_pos.distance_to(event.position)>6: _pan=true
-			if _pan: _pan_pixels(event.position-_last_pos)
+			if _build_drag_pending and tool in ["hull","wall"]:
+				if not _line_drag and _press_pos.distance_to(event.position)>6:_line_drag=true
+				if _line_drag:
+					_drag_end=_cell(event.position)
+					selected=_drag_end
+					_sync_pointer()
+					queue_redraw()
+			else:
+				if _press_pos.distance_to(event.position)>6: _pan=true
+				if _pan: _pan_pixels(event.position-_last_pos)
 		_last_pos=event.position
 		_sync_pointer()
 	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION:
@@ -310,10 +327,21 @@ func _gui_input(event: InputEvent) -> void:
 				_last_pos=event.position
 				_mouse_down=true
 				_pan=event.button_index==MOUSE_BUTTON_MIDDLE
+				_build_drag_pending=event.button_index==MOUSE_BUTTON_LEFT and tool in ["hull","wall"]
+				_drag_start=_cell(event.position)
+				_drag_end=_drag_start
+				_line_drag=false
 			elif _mouse_down:
 				_mouse_down=false
-				if not _pan: _act(event.position,event.button_index==MOUSE_BUTTON_RIGHT)
+				if _line_drag:
+					_drag_end=_cell(event.position)
+					line_action.emit(_drag_start,_drag_end)
+				elif not _pan: _act(event.position,event.button_index==MOUSE_BUTTON_RIGHT)
 				_pan=false
+				_build_drag_pending=false
+				_line_drag=false
+				_drag_start=INVALID
+				_drag_end=INVALID
 		_sync_pointer()
 		accept_event()
 
@@ -404,7 +432,7 @@ func _refresh() -> void:
 		for key in cells:
 			_tiles[_coords(key)]=str(cells[key])
 		_bounds=model.bounds()
-		if _bounds.size==Vector2i.ZERO:_bounds=Rect2i(0,0,1,1)
+		if _bounds.size==Vector2i.ZERO:_bounds=Rect2i(-10,-7,20,14)
 		for k in _tiles:
 			var xy:Vector2i=k
 			for d in range(4):
@@ -436,7 +464,7 @@ func _refresh() -> void:
 				var xy:=_coords(k)
 				_zones[xy]=code
 				if spot==INVALID or xy.y<spot.y or (xy.y==spot.y and xy.x<spot.x):spot=xy
-			if spot!=INVALID and entries.size()>=4 and label!="" and code not in ["empty","hall","storage","junk"]:
+			if not model.data.get("blank_start",false) and spot!=INVALID and entries.size()>=4 and label!="" and code not in ["empty","hall","storage","junk"]:
 				_labels.append({"cell":spot,"name":label,"type":code,"powered":bool(r.get("powered",false))})
 
 func _moved_item() -> Dictionary:
@@ -473,6 +501,8 @@ func _preview(cell: Vector2i) -> String:
 			if anchor!=INVALID:
 				var rect:=_rect_cells(anchor,cell)
 				p={"x":rect.position.x,"y":rect.position.y,"w":rect.size.x,"h":rect.size.y}
+			elif _tiles.is_empty():
+				return "第一块甲板至少需要 3 格。点选一个起点，再点对角格确定范围。"
 	return str(model.preview(tool,p))
 
 func _sync_pointer(force: bool=false) -> void:
@@ -511,6 +541,8 @@ func _draw() -> void:
 		_draw_floor(xy,p)
 		if section=="wall":_draw_bulkhead(xy,p)
 		elif section=="door":_draw_door(xy,p)
+	_draw_build_drag_preview()
+	_draw_operation_zones(visible)
 	for item in model.data.get("modules",[]):
 		var p:=Vector2(float(item.x),float(item.y))*CELL
 		if not visible.grow(48).has_point(p):continue
@@ -537,6 +569,38 @@ func _draw() -> void:
 	_draw_labels()
 	_draw_screen_marks()
 
+func _draw_operation_zones(visible:Rect2) -> void:
+	for item in model.data.get("modules",[]):
+		if item.has("site"):continue
+		var cells:Array[Vector2i]=model.operation_cells(item)
+		if cells.is_empty():continue
+		var selected_item:=selected==Vector2i(roundi(float(item.x)),roundi(float(item.y)))
+		var tint:=Color("#f1c47d") if selected_item else Color("#71b7a6")
+		for cell in cells:
+			var p:=Vector2(cell)*CELL
+			if not visible.grow(CELL).has_point(p):continue
+			draw_rect(Rect2(p+Vector2(2,2),Vector2.ONE*(CELL-4)),Color(tint,0.10))
+			draw_rect(Rect2(p+Vector2(2,2),Vector2.ONE*(CELL-4)),Color(tint,0.64),false,1)
+			draw_line(p+Vector2(6,CELL*0.5),p+Vector2(CELL-6,CELL*0.5),Color(tint,0.48),1)
+			draw_line(p+Vector2(CELL*0.5,6),p+Vector2(CELL*0.5,CELL-6),Color(tint,0.48),1)
+
+func _line_cells(start:Vector2i,finish:Vector2i) -> Array[Vector2i]:
+	var cells:Array[Vector2i]=[]
+	if start==INVALID or finish==INVALID:return cells
+	var delta:=finish-start
+	if absi(delta.x)>=absi(delta.y):
+		for x in range(mini(start.x,finish.x),maxi(start.x,finish.x)+1):cells.append(Vector2i(x,start.y))
+	else:
+		for y in range(mini(start.y,finish.y),maxi(start.y,finish.y)+1):cells.append(Vector2i(start.x,y))
+	return cells
+
+func _draw_build_drag_preview() -> void:
+	if not _line_drag:return
+	for cell in _line_cells(_drag_start,_drag_end):
+		var p:=Vector2(cell)*CELL
+		draw_rect(Rect2(p+Vector2(1,1),Vector2.ONE*(CELL-2)),Color("#f1c47d55"))
+		draw_rect(Rect2(p+Vector2(1,1),Vector2.ONE*(CELL-2)),GOLD,false,1.5)
+
 func _transform_world() -> void:
 	draw_set_transform(_offset(),0,Vector2.ONE*zoom)
 
@@ -549,7 +613,7 @@ func _draw_space() -> void:
 		if star.z>0.976:
 			draw_line(p+Vector2(-2,0),p+Vector2(2,0),Color(shade,0.66))
 			draw_line(p+Vector2(0,-2),p+Vector2(0,2),Color(shade,0.66))
-	if tool in ["inspect","move","remove","toggle_door"]:return
+	if tool in ["inspect","move","remove","toggle_door"] and not _tiles.is_empty():return
 	# A construction lattice follows the same origin as the occupied deck.
 	var unit:=CELL*zoom
 	if unit<4:return
@@ -566,6 +630,14 @@ func _draw_space() -> void:
 	for j in range(-1,rows,4):
 		var b:=origin.y+j*unit
 		draw_line(Vector2(0,b),Vector2(size.x,b),Color("#314b502c"),1)
+	if _tiles.is_empty():
+		var font:=get_theme_default_font()
+		var title:="从一片空白开始"
+		var hint:="打开甲板改造，用「铺甲板」在任意格画出第一片船体"
+		var title_size:=font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,20)
+		var hint_size:=font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,14)
+		draw_string(font,size*Vector2(0.5,0.47)-Vector2(title_size.x*0.5,0),title,HORIZONTAL_ALIGNMENT_LEFT,-1,20,Color("#d8e8df"))
+		draw_string(font,size*Vector2(0.5,0.47)+Vector2(-hint_size.x*0.5,24),hint,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("#8da9a6"))
 
 func _draw_screen_marks() -> void:
 	# Small viewport edge ticks indicate scale while zooming and panning.

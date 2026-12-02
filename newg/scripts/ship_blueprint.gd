@@ -1,5 +1,6 @@
 extends RefCounted
 const Passage = preload("res://scripts/door_passage.gd")
+const Workshop = preload("res://scripts/dock_workshop.gd")
 ## A portable ship plan. The file contains geometry and fittings only.
 
 const FORMAT := "star-drifter-layout"
@@ -99,6 +100,7 @@ static func _fit_modules(model,plan:Dictionary,input:Array) -> String:
 		if not old.is_empty():
 			m.uid=int(old.uid)
 			m.broken=bool(old.broken)
+			if old.get("stocked",false):m["stocked"]=true
 			used[m.uid]=true
 		plan.modules.append(m)
 	for m in plan.modules:
@@ -108,11 +110,15 @@ static func _fit_modules(model,plan:Dictionary,input:Array) -> String:
 		if pool.is_empty():
 			m.uid=int(plan.next_uid)
 			plan.next_uid+=1
-			plan.cost+=int(model.blueprints[m.id].cost)
+			var bill:Dictionary=model.build_cost("install",m.id,1,"combined")
+			plan.cost+=int(bill.get("parts",0))
+			for key in bill:
+				if key!="parts":plan.materials[key]=int(plan.materials.get(key,0))+int(bill[key])
 		else:
 			var old:Dictionary=pool.pop_back()
 			m.uid=int(old.uid)
 			m.broken=bool(old.broken)
+			if old.get("stocked",false):m["stocked"]=true
 			used[m.uid]=true
 	return ""
 
@@ -191,7 +197,8 @@ static func prepare(model,text:String) -> Dictionary:
 	if not bp.cells is Array or bp.cells.is_empty() or bp.cells.size()>model.LIMITS.max_cells:return _fail("船体格数超出范围。")
 	if not bp.modules is Array or bp.modules.size()>bp.cells.size():return _fail("设备数量超出范围。")
 	if not bp.decorations is Array or bp.decorations.size()>model.MAX_DECORATIONS:return _fail("外缘挂件数量超出范围。")
-	var plan:={"cells":{},"doors":{},"modules":[],"occupied":{},"decorations":[],"crew_positions":[],"next_uid":int(model.data.next_uid),"cost":0}
+	var plan:={"cells":{},"doors":{},"modules":[],"occupied":{},"decorations":[],"crew_positions":[],
+		"next_uid":int(model.data.next_uid),"cost":0,"materials":Workshop.empty_materials()}
 	for row in bp.cells:
 		if not row is Array or row.size()<3 or row.size()>4 or not _inside(model,row[0],row[1]):return _fail("船体坐标超出范围或记录不完整。")
 		if not row[2] is String or row[2] not in ["floor","wall","door"]:return _fail("布局中存在未知船体材料。")
@@ -218,5 +225,7 @@ static func prepare(model,text:String) -> Dictionary:
 	plan.cost+=maxi(0,plan.cells.size()-model.data.cells.size())
 	plan.cost+=maxi(0,_partition_value(plan.cells)-_partition_value(model.data.cells))
 	plan.cost+=maxi(0,plan.decorations.size()-model.data.decorations.size())
+	var material_error:String=Workshop.material_error(model.data.materials,plan.materials)
 	return {"ok":true,"error":"","name":bp.name,"cells":plan.cells.size(),"modules":plan.modules.size(),
-		"decorations":plan.decorations.size(),"cost":plan.cost,"affordable":int(model.data.parts)>=int(plan.cost),"plan":plan}
+		"decorations":plan.decorations.size(),"cost":plan.cost,"materials":plan.materials,"material_error":material_error,
+		"affordable":int(model.data.parts)>=int(plan.cost) and material_error=="","plan":plan}

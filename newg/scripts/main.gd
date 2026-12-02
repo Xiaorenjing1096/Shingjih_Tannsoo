@@ -12,6 +12,7 @@ const VoyageUI = preload("res://scripts/voyage_ui.gd")
 const TutorialFocus = preload("res://scripts/tutorial_focus.gd")
 const FloatingPanels = preload("res://scripts/floating_panels.gd")
 const Construction = preload("res://scripts/construction_rules.gd")
+const OpeningStory = preload("res://scripts/opening_story.gd")
 
 const PAPER := Color("#e8ede2")
 const DIM := Color("#a2b4ae")
@@ -63,6 +64,7 @@ var launch_time := 0.0
 var completion_shot: Image
 var voyage
 var coach
+var opening_story
 
 func _ready() -> void:
 	Activity.start(trace_view)
@@ -111,6 +113,9 @@ func trace_view() -> Dictionary:
 		if voyage.route.free_enabled():
 			view["navigation"]={"mode":flight.nav.mode,"target":flight.nav.target,"position":flight.nav.pos.duplicate(),
 				"ship_time":flight.ship_time,"fuel":voyage.model.data.fuel}
+			view["calendar"]={"seconds":voyage.model.data.get("calendar_seconds",0.0),
+				"time_started":voyage.model.data.get("time_started",true),
+				"paused":voyage.model.data.paused,"speed":voyage.model.data.speed}
 		if not flight.get("flight_plan",[]).is_empty():view["course"]=flight.flight_plan
 		match str(voyage.tab):
 			"map":view.selection = voyage.port_selection
@@ -244,6 +249,10 @@ func apply_shortcut(key:int) -> bool:
 func back() -> void:
 	if is_instance_valid(overlay):
 		close_overlay()
+	elif mode=="story" and opening_story!=null:
+		if not opening_story.back():
+			opening_story=null
+			show_menu()
 	elif mode=="voyage":voyage.back()
 	elif mode == "play":
 		if module_id != "" or removing: select_module("")
@@ -431,6 +440,7 @@ func build_board(parent:Control,preview:bool) -> void:
 			Activity.interact("ui.drop_module", {"room":r, "x":c.x, "y":c.y, "module":m}, place_at.bind(r,c,m)))
 
 func show_menu() -> void:
+	opening_story=null
 	var base := reset_page("menu")
 	var h := header(base,"飞船管理终端")
 	spring(h)
@@ -497,6 +507,9 @@ func confirm_chapter(dock_lesson:bool) -> void:
 	else:begin_chapter(dock_lesson)
 
 func begin_chapter(dock_lesson:bool) -> void:
+	show_opening_story(func(): begin_chapter_now(dock_lesson))
+
+func begin_chapter_now(dock_lesson:bool) -> void:
 	sim.set_save_slot(false)
 	if dock_lesson:voyage.begin(true,0,true)
 	else:new_game()
@@ -512,7 +525,15 @@ func request_sandbox() -> void:
 	button(box,"启航探索",func():
 		var raw:=seed_input.text.strip_edges()
 		var value:=raw.to_int() if raw.is_valid_int() else int(raw.hash())
-		start_voyage(true,0 if raw.is_empty() else maxi(1,absi(value))),"gold")
+		var chosen_seed:=0 if raw.is_empty() else maxi(1,absi(value))
+		close_overlay()
+		show_opening_story(func(): start_voyage(true,chosen_seed)),"gold")
+
+func show_opening_story(finished:Callable) -> void:
+	opening_story=OpeningStory.new(self,func():
+		opening_story=null
+		finished.call())
+	opening_story.open()
 
 func new_game() -> void:
 	sim.reset()

@@ -44,7 +44,7 @@ func update_focus() -> void:
 			if not lesson.complete:
 				chapter="船坞教学   %d / %d" % [int(lesson.done)+1,lesson.total]
 				shipyard(lesson.next)
-		elif host.mode=="voyage" and host.voyage.route.is_sandbox() and not host.blocking_dialog():
+		elif host.mode=="voyage" and host.voyage.route.is_sandbox() and host.voyage.model.data.get("time_started",true) and not host.blocking_dialog():
 			freight.update(self)
 	freight.update_footer(self)
 	queue_redraw()
