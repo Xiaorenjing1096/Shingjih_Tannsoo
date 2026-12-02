@@ -19,10 +19,11 @@ $stageTests = @{
     Ship = @(
         'construction_test', 'ship_duties_test', 'crew_traffic_test', 'door_passage_test',
         'blueprint_test', 'workshop_test', 'refit_test', 'floating_panels_test', 'chapter_command_ui_test',
-        'shipboard_work_test', 'ship_terminal_ui_test'
+        'shipboard_work_test', 'ship_terminal_ui_test', 'blank_ship_ui_test'
     )
     Navigation = @(
-        'sandbox_test', 'course_ui_test', 'contact_test', 'voyage_test', 'dev_activity_test', 'ship_signal_test'
+        'sandbox_test', 'course_ui_test', 'contact_test', 'voyage_test', 'dev_activity_test', 'ship_signal_test',
+        'navigation_clock_test', 'calendar_time_test'
     )
     Surface = @(
         'planet_survey_test', 'landing_team_test', 'field_mission_test', 'field_ops_test',

@@ -8,8 +8,17 @@ func launch() -> bool:
 	var seed_box: LineEdit = game.overlay.find_children("*","LineEdit",true,false)[0]
 	seed_box.text = "3188"
 	if not await click("",null,"启航探索"):return false
+	if not await finish_opening():return false
 	voyage=game.voyage
 	await frames(6)
+	if not expect(voyage.model.command("hull",{"x":0,"y":0,"w":10,"h":7}),"empty first deck built for route regression"):return false
+	for x in [1,3,5]:
+		if not expect(voyage.model.command("install",{"module":"bed","x":x,"y":0,"rot":0}),"stocked bed placed for route regression"):return false
+	for spec in [["reactor",1,3],["battery",3,3],["nav",6,2],["console",8,2]]:
+		if not expect(voyage.model.command("install",{"module":spec[0],"x":spec[1],"y":spec[2],"rot":0}),"route system %s installed"%spec[0]):return false
+	voyage.model.mark_setup("refit_seen")
+	voyage.terminal.refresh(true);voyage.terminal.readouts()
+	if not await click("preflight_start"):return false
 	if not expect(voyage.route.free_enabled(),"fresh start enters the moving, partially surveyed system"):return false
 	if not await click("",null,"暂停") or not await click("terminal_shortcut","tasks"):return false
 	if not await click("freight_action","accept_bulk") or not await click("",null,"标记交货点"):return false
@@ -81,10 +90,14 @@ func visit(detour:bool) -> bool:
 		if not expect(known[route.data.sector].size()>initial_fog,"travelling opens new cells"):return false
 		if not await click("",null,"菜单") or not await click("",null,"保存并返回标题") or not await click("",null,"继续沙盒"):return false
 		voyage=game.voyage
+		await frames(8)
 		route=voyage.route
 		ship=voyage.model.data
 		if not expect(route.data.nav.mode=="manual" and route.data.nav.target==token and route.data.nav.auto_target=="planet" and route.nav_position().distance_to(halfway)<0.001 and is_equal_approx(ship.fuel,balance) and route.data.nav.explored==known,"restore manual heading, position, tank and surveyed cells"):return false
-		if not await click("",null,"星际航图"):return false
+		voyage.show_tab("map")
+		await frames(4)
+		voyage.terminal.open("plan")
+		await frames(4)
 		if not expect(route.data.nav.explored==known,"opening chart leaves fog intact"):return false
 		await capture("03-restored-helm")
 		var file:=ProjectSettings.globalize_path("user://sandbox.json")

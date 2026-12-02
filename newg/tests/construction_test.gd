@@ -20,6 +20,7 @@ func _initialize() -> void:
 	ship.from_prologue(sim)
 	var route=Expedition.new()
 	route.start(ship.data)
+	ship.data.materials={"ore":100,"ice":100,"silica":100,"fiber":100}
 	var x:=0
 	var request:={"module":"reactor","x":x,"y":6,"index":1}
 	expect(Rules.level(ship.data.crew[0],0)==3 and Rules.level(ship.data.crew[1],1)==1,"professional starting skills")
@@ -72,10 +73,12 @@ func _initialize() -> void:
 	expect(ship.command("cancel_build",{"uid":site.uid}) and ship.data.parts==funds and ship.item_at(3,0).is_empty(),"mid-build cancellation restores parts")
 	expect(ship.data.crew[0].job=="" and not ship.command("cancel_build",{"uid":site.uid}),"no orphan work or duplicate refund")
 	ship.data.materials.ore=3
-	request={"module":"rack","x":3,"y":0,"index":1,"payment":"materials"}
+	request={"module":"rack","x":3,"y":0,"index":1}
+	var before_rack_parts:int=ship.data.parts
 	expect(ship.command("install",request),"novice receives basic construction")
 	var rack:Dictionary=ship.item_at(3,0)
-	expect(ship.data.materials.ore==2 and ship.command("cancel_build",{"uid":rack.uid}) and ship.data.materials.ore==3,"original material is returned")
+	expect(ship.data.materials.ore==2 and ship.data.parts==before_rack_parts-1 and ship.command("cancel_build",{"uid":rack.uid}) and ship.data.materials.ore==3 and ship.data.parts==before_rack_parts,"assembly parts and original material are returned")
+	ship.data.materials.ore=50
 	for i in 3:
 		for cell in ship.data.cells:
 			var p:Vector2i=ship._coord(cell)

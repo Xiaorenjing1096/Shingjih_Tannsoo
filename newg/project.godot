@@ -3,7 +3,7 @@ config_version=5
 [application]
 config/name="星际探索 · Star Drifter"
 config/description="驾驶自己的飞船探索未知星域，在途中接管航向、发现线索，并派遣船员登陆、改造和补给。"
-config/version="0.16.0"
+config/version="0.19.0"
 boot_splash/show_image=false
 boot_splash/bg_color=Color(0.05, 0.08, 0.11, 1)
 config/quit_on_go_back=false

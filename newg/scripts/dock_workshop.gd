@@ -46,11 +46,15 @@ static func cost_text(cost:Dictionary) -> String:
 	return "、".join(entries)
 
 static func build_cost(action:String,module_id:String,count:int,payment:String,blueprints:Dictionary) -> Dictionary:
-	if payment not in ["parts","materials"] or count<1 or count>1500:return {}
+	if payment not in ["parts","materials","combined"] or count<1 or count>1500:return {}
 	if action in ["hull","wall"]:return {"ore":count} if payment=="materials" else {"parts":count}
 	if action=="door":return {"ore":count,"silica":count} if payment=="materials" else {"parts":2*count}
 	if action!="install" or not EQUIPMENT.has(module_id) or not blueprints.has(module_id):return {}
 	if payment=="parts":return {"parts":count*int(blueprints[module_id].cost)}
+	if payment=="combined":
+		var combined:Dictionary={"parts":count*int(blueprints[module_id].cost)}
+		for id in EQUIPMENT[module_id]:combined[id]=int(EQUIPMENT[module_id][id])*count
+		return combined
 	var bill:Dictionary=EQUIPMENT[module_id].duplicate()
 	for id in bill:bill[id]=int(bill[id])*count
 	return bill

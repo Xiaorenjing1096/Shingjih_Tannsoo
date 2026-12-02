@@ -156,14 +156,15 @@ func preview(ui,source:String) -> void:
 	view.plan=JSON.parse_string(source);view.specs=ui.model.blueprints
 	view.custom_minimum_size.y=125;box.add_child(view)
 	h.paragraph(box,"%d 格船体   ·   %d 件设备   ·   %d 件外饰" % [info.cells,info.modules,info.decorations],16)
-	h.paragraph(box,"改装消耗 %d 零件   /   库存 %d" % [info.cost,ui.model.data.parts],16,h.GOLD)
+	var material_cost:String=ui.model.cost_text(info.get("materials",{}))
+	h.paragraph(box,"改装消耗 %d 零件%s   /   现有 %d 零件" % [info.cost,(" + "+material_cost) if material_cost!="" else "",ui.model.data.parts],16,h.GOLD)
 	h.paragraph(box,"应用后会替换当前布局并清空施工撤销记录。船员和航程保留。",14)
 	var b=h.button(box,"在船内应用此布局" if ui.route.is_ship_start() else "在船坞应用此布局",func():apply_layout(ui,source),"gold")
 	b.disabled=not ui.can_refit() or not info.affordable or info.build_issue!=""
 	if b.disabled:
 		var reason:String=info.build_issue
 		if not ui.can_refit():reason="停靠已解锁的船坞后可以施工。"
-		elif not info.affordable:reason="零件不足，补齐后可以施工。"
+		elif not info.affordable:reason=str(info.get("material_error","资源不足，补齐后可以施工。"))
 		h.paragraph(box,reason,14,h.GOLD)
 	elif info.get("new_modules",0)>0:
 		h.paragraph(box,"%d 件新增设备将按建造技能分派给船员。"%info.new_modules,14,h.GOLD)

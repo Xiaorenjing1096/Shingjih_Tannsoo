@@ -69,7 +69,7 @@ func _style(bg: Color, edge: Color, horizontal: int, vertical: int) -> StyleBoxF
 
 func sync_orders() -> void:
 	if not is_node_ready(): return
-	visible = deck.model != null and deck.model.data.get("shipboard_work", false) and deck.tool == "inspect"
+	visible = deck.model != null and deck.model.data.get("shipboard_work", false) and not deck.model.data.get("cells", {}).is_empty() and deck.tool == "inspect"
 	if not visible:
 		_dismiss()
 		return

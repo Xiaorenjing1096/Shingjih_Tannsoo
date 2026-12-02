@@ -13,6 +13,7 @@ const Freight = preload("res://scripts/freight_contracts.gd")
 const Duties = preload("res://scripts/ship_duties.gd")
 const Medical = preload("res://scripts/ship_medical.gd")
 const ShipWorks = preload("res://scripts/ship_work_orders.gd")
+const Calendar = preload("res://scripts/game_calendar.gd")
 const MATERIALS := DockWorkshop.MATERIALS
 const IDS := ["bridge","bunks","life","med","galley","power","cargo","spare"]
 const COLUMNS := [0,6,13,20]
@@ -22,6 +23,8 @@ const GEOMETRY := ["hull","trim","wall","door","erase","toggle_door","install","
 const DECORATIONS := {"prow":"船首整流罩","window":"舷窗","fin":"装甲翼","antenna":"天线","engine":"引擎罩","beacon":"信标灯"}
 const PAINTS := {"mint":"薄荷青","amber":"琥珀金","steel":"钢灰","coral":"珊瑚红","violet":"星紫"}
 const EDGES := {"n":Vector2i.UP,"e":Vector2i.RIGHT,"s":Vector2i.DOWN,"w":Vector2i.LEFT}
+const OPERATED_DEVICES := ["reactor","battery","oxygen","recycler","kitchen","medbed","nav","console"]
+const OPERATION_DIRECTIONS := [Vector2i.DOWN,Vector2i.RIGHT,Vector2i.UP,Vector2i.LEFT]
 const MAX_DECORATIONS := 512
 const SHIP_TICK := 1.0 / 30.0
 const WORK_NAMES := {"salvage":"拆解储备物资","cook":"烹饪口粮","rest":"休息","walk":"移动","build":"安装设备"}
@@ -32,6 +35,7 @@ var _region_at:Dictionary={}
 var _taken:Dictionary={}
 var _reserved:Dictionary={}
 var _work_access:Dictionary={}
+var _operation_at:Dictionary={}
 var _door_axes:Dictionary={}
 var _groups:Dictionary={}
 var _revision:=0
@@ -52,6 +56,9 @@ func from_prologue(sim) -> bool:
 		"build_limits":LIMITS.duplicate(),"initial_bounds":{"x":0,"y":0,"w":24,"h":9},
 		"inherited":inherited,"departure_grant":8,"parts":int(s.parts)+8,"food":int(s.food),
 		"fuel":float(s.fuel),"power":float(s.power),"oxygen":float(s.oxygen),"elapsed":0.0,"speed":1,
+		"time_started":true,"calendar_seconds":Calendar.START_SECONDS,
+		"setup":{"resources_seen":true,"refit_seen":true,"deck_built":true},
+		"module_stock":{},
 		"paused":false,"selected":int(s.selected),"away_crew":-1,"away_team":[],"message":"","log":[],"next_uid":1,"production":0.0,
 		"load":0.0,"air_output":0.0,"crew_demand":s.crew.size(),"hull_count":0,"area":0,"room_count":0}
 	data["yard_access"]=true
@@ -143,6 +150,19 @@ func restore(snapshot:Dictionary) -> bool:
 	if not Duties.DIRECTIONS.has(snapshot.get("duty","balanced")):return false
 	if not ShipBlueprint.integer(snapshot.get("medical_sequence",0),0,2147483647):return false
 	if not ShipBlueprint.integer(snapshot.get("speed",1),1,3) or not snapshot.get("paused",false) is bool:return false
+	if snapshot.has("time_started") and not snapshot.time_started is bool:return false
+	if snapshot.has("blank_start") and not snapshot.blank_start is bool:return false
+	if snapshot.has("calendar_seconds"):
+		var calendar_value:Variant=snapshot.calendar_seconds
+		if typeof(calendar_value) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(calendar_value)) or float(calendar_value)<0:return false
+	if snapshot.has("setup"):
+		if not snapshot.setup is Dictionary:return false
+		for key in ["resources_seen","refit_seen","deck_built"]:
+			if snapshot.setup.has(key) and not snapshot.setup[key] is bool:return false
+	if snapshot.has("module_stock"):
+		if not snapshot.module_stock is Dictionary:return false
+		for id in snapshot.module_stock:
+			if not id is String or not blueprints.has(id) or not ShipBlueprint.integer(snapshot.module_stock[id],0,999):return false
 	for phase in [["clock_phase",SHIP_TICK],["environment_phase",0.5]]:
 		var fraction:Variant=snapshot.get(phase[0],0.0)
 		if typeof(fraction) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(fraction)) or fraction<0 or fraction>phase[1]:return false
@@ -207,6 +227,15 @@ func restore(snapshot:Dictionary) -> bool:
 	data["build_limits"]=LIMITS.duplicate()
 	for pair in [["history",[]],["log",[]],["speed",1],["paused",false],["selected",0],["away_crew",-1],["elapsed",0.0],["message",""]]:
 		if not data.has(pair[0]): data[pair[0]]=pair[1]
+	data["time_started"]=bool(data.get("time_started",true))
+	data["calendar_seconds"]=float(data.get("calendar_seconds",Calendar.START_SECONDS))
+	if not data.get("setup") is Dictionary:
+		data["setup"]={"resources_seen":true,"refit_seen":true,"deck_built":true}
+	for key in ["resources_seen","refit_seen","deck_built"]:
+		data.setup[key]=bool(data.setup.get(key,true))
+	if not data.get("module_stock") is Dictionary:data["module_stock"]={}
+	for id in data.module_stock:
+		data.module_stock[id]=maxi(0,int(data.module_stock[id]))
 	_rebuild(_air_map())
 	# Older voyages could save a route entering a door along its frame. Only
 	# discard those routes; progress on an already valid trip is retained.
@@ -238,6 +267,113 @@ func _notice(msg:String, trace_details:Dictionary={}) -> void:
 
 func can_refit_here() -> bool:
 	return data.get("shipboard_work",false) or data.get("yard_access",true)
+
+func configure_blank_start() -> void:
+	if data.get("blank_start",false):return
+	var prior:=_air_map()
+	data.cells={}
+	data.doors={}
+	data.modules=[]
+	data.decorations=[]
+	data.origins={}
+	data.history=[]
+	data.rooms=[]
+	data.next_uid=1
+	data.module_stock={"reactor":1,"battery":1,"oxygen":1,"recycler":1,"kitchen":1,"table":1,
+		"medbed":1,"cabinet":1,"nav":1,"console":1,"bed":3,"rack":1}
+	data.setup={"resources_seen":false,"refit_seen":false,"deck_built":false}
+	data["blank_start"]=true
+	data["assembly_grant"]=100
+	data.parts=int(data.parts)+100
+	for c in data.crew:
+		c.x=0.0
+		c.y=0.0
+		c.path=[]
+		c.target={}
+		c.job=""
+		c.task="等待船体"
+		c.progress=0.0
+		c.work=0.0
+	_rebuild(prior)
+	_refresh_power()
+	_update_totals()
+	_notice("船体数据库为空。先铺设第一块甲板，再从库存中放置三张床。")
+
+func module_stock_count(id:String) -> int:
+	return int(data.get("module_stock",{}).get(id,0))
+
+func preflight_build() -> bool:
+	return data.get("shipboard_work",false) and not data.get("time_started",true)
+
+func needs_operation_zone(module_id:String) -> bool:
+	return bool(data.get("blank_start",false)) and module_id in OPERATED_DEVICES
+
+func operation_cells(module:Dictionary) -> Array[Vector2i]:
+	var result:Array[Vector2i]=[]
+	if module.is_empty() or not needs_operation_zone(str(module.get("id",""))):return result
+	var direction:Vector2i=OPERATION_DIRECTIONS[posmod(int(module.get("rot",0)),4)]
+	if direction.x==0:
+		var center:=roundi(float(module.x)+(float(module.w)-1.0)*0.5)
+		var start_x:=center-1
+		var y:=int(module.y)+int(module.h) if direction.y>0 else int(module.y)-1
+		for dx in 2:result.append(Vector2i(start_x+dx,y))
+	else:
+		var center:=roundi(float(module.y)+(float(module.h)-1.0)*0.5)
+		var start_y:=center-1
+		var x:=int(module.x)+int(module.w) if direction.x>0 else int(module.x)-1
+		for dy in 2:result.append(Vector2i(x,start_y+dy))
+	return result
+
+func operation_owner(x:int,y:int) -> int:
+	return int(_operation_at.get(_key(x,y),-1))
+
+func _place_crews_on_first_deck() -> void:
+	var open:Array[String]=[]
+	for key:String in data.cells:
+		if data.cells[key]=="floor":open.append(key)
+	var center:=Vector2(bounds().get_center())
+	open.sort_custom(func(a:String,b:String) -> bool:
+		return Vector2(_coord(a)).distance_squared_to(center)<Vector2(_coord(b)).distance_squared_to(center))
+	for i in mini(data.crew.size(),open.size()):
+		var point:=_coord(open[i])
+		var c:Dictionary=data.crew[i]
+		c.x=float(point.x)
+		c.y=float(point.y)
+		c.path=[]
+		c.target={}
+		c.job=""
+		c.task="等待规划"
+
+func _relocate_crews_for_preflight() -> void:
+	var occupied:=_occupancy(data.modules)
+	for c in data.crew:
+		var point:=Vector2i(roundi(c.x),roundi(c.y))
+		var key:=_key(point.x,point.y)
+		if not occupied.has(key) and data.cells.get(key,"") in ["floor","door"] and (data.cells.get(key)!="door" or data.doors.get(key,true)):continue
+		var replacement:=_nearest_free_cell(data.cells,occupied,point)
+		if replacement.x==-9999:continue
+		c.x=float(replacement.x)
+		c.y=float(replacement.y)
+		c.path=[]
+
+func mark_setup(key:String) -> void:
+	if not data.get("shipboard_work",false) or data.get("time_started",true):return
+	var setup:Dictionary=data.get("setup",{})
+	if not setup.has(key):return
+	setup[key]=true
+	data.setup=setup
+
+func time_ready_reason() -> String:
+	if data.get("time_started",true):return ""
+	var setup:Dictionary=data.get("setup",{})
+	var missing:Array[String]=[]
+	if not bool(setup.get("refit_seen",false)):missing.append("打开一次甲板改造")
+	if not bool(setup.get("deck_built",false)):missing.append("铺设第一块甲板")
+	var beds:=0
+	for item in data.modules:
+		if item.id=="bed" and not item.has("site"):beds+=1
+	if beds<3:missing.append("放置初始床 %d / 3"%beds)
+	return "" if missing.is_empty() else "首航准备未完成："+"；".join(missing)+"。"
 
 func work_orders() -> Array:
 	var result:Array=[]
@@ -329,7 +465,8 @@ func _valid_material_patch(patch:Dictionary) -> bool:
 	# the geometry recorded in that entry, including after a JSON round trip.
 	if not patch.material_cost is Dictionary or not patch.has_all(["action","before","after","tiles","cost"]):return false
 	if patch.action not in ["hull","install","wall","door"] or not patch.tiles is Array or not patch.after is Dictionary or not patch.before is Dictionary:return false
-	if not patch.before.is_empty() or not DockWorkshop.quantity(patch.cost) or int(patch.cost)!=0:return false
+	if not patch.before.is_empty() or not DockWorkshop.quantity(patch.cost):return false
+	if patch.action!="install" and int(patch.cost)!=0:return false
 	var id:Variant=patch.after.get("id","")
 	if not id is String:return false
 	if patch.action!="install":
@@ -350,7 +487,8 @@ func _valid_material_patch(patch:Dictionary) -> bool:
 		var dims:=_size(id,int(patch.after.rot))
 		if not ShipBlueprint.integer(patch.after.w,dims.x,dims.x) or not ShipBlueprint.integer(patch.after.h,dims.y,dims.y):return false
 	var times:int=patch.tiles.size() if patch.action=="hull" else 1
-	var expected:=build_cost(patch.action,id,times,"materials")
+	var expected:=build_cost(patch.action,id,times,"combined" if patch.action=="install" else "materials")
+	if patch.action=="install":expected.erase("parts")
 	if patch.action=="door" and patch.tiles[0].before!="floor":expected={"silica":1}
 	if expected.is_empty() or expected.size()!=patch.material_cost.size():return false
 	for key in expected:
@@ -366,7 +504,7 @@ func _new_site(builder:int,id:String,payment:String) -> Dictionary:
 
 func _valid_site(site:Variant) -> bool:
 	if not site is Dictionary or not site.has_all(["builder","work","seconds","payment"]):return false
-	if not ShipBlueprint.integer(site.builder,0,2) or site.payment not in ["parts","materials"]:return false
+	if not ShipBlueprint.integer(site.builder,0,2) or site.payment not in ["parts","materials","combined"]:return false
 	if typeof(site.work) not in [TYPE_FLOAT,TYPE_INT] or typeof(site.seconds) not in [TYPE_FLOAT,TYPE_INT]:return false
 	return is_finite(float(site.work)) and is_finite(float(site.seconds)) and site.seconds>0 and site.work>=0 and site.work<=site.seconds
 
@@ -446,10 +584,12 @@ func import_blueprint(text:String) -> bool:
 	if not review.ok:return _reject(review.error)
 	var issue:=_plan_issue(review.plan)
 	if issue!="":return _reject(issue)
-	if not review.affordable:return _reject("改装还缺 %d 个零件。"%[int(review.cost)-int(data.parts)])
+	if not review.affordable:
+		if int(review.cost)>int(data.parts):return _reject("改装还缺 %d 个零件。"%[int(review.cost)-int(data.parts)])
+		return _reject(str(review.get("material_error","改装原料不足。")))
 	var plan:Dictionary=review.plan
 	for m in plan.modules:
-		if plan.builders.has(int(m.uid)):m["site"]=_new_site(int(plan.builders[int(m.uid)]),m.id,"parts")
+		if plan.builders.has(int(m.uid)) and not preflight_build():m["site"]=_new_site(int(plan.builders[int(m.uid)]),m.id,"combined")
 	var prior:=_air_map()
 	data.cells=plan.cells
 	data.doors=plan.doors
@@ -457,6 +597,7 @@ func import_blueprint(text:String) -> bool:
 	data.decorations=plan.decorations
 	data.next_uid=plan.next_uid
 	data.parts-=int(review.cost)
+	for id in plan.materials:data.materials[id]-=int(plan.materials[id])
 	data.history.clear()
 	for i in data.crew.size():
 		data.crew[i].x=float(plan.crew_positions[i].x)
@@ -466,7 +607,9 @@ func import_blueprint(text:String) -> bool:
 	_replan()
 	for i in data.crew.size():_start_build(i)
 	_update_totals()
-	_notice("已应用「%s」，使用 %d 个零件。"%[review.name,review.cost], {"blueprint_applied":true, "cost":review.cost})
+	var applied_cost:=cost_text(plan.materials)
+	if not applied_cost.is_empty():applied_cost=" + "+applied_cost
+	_notice("已应用「%s」，使用 %d 个零件%s。"%[review.name,review.cost,applied_cost], {"blueprint_applied":true, "cost":review.cost,"materials":plan.materials})
 	return true
 
 func bounds() -> Rect2i:
@@ -518,6 +661,11 @@ func _rebuild(prior:Dictionary) -> void:
 	_hover_key=""
 	_work_access.clear()
 	_taken=_occupancy(data.modules)
+	_operation_at.clear()
+	for item in data.modules:
+		if item.has("site"):continue
+		for cell in operation_cells(item):
+			_operation_at[_key(cell.x,cell.y)]=int(item.uid)
 	_door_axes=Passage.axes(data.cells,data.doors)
 	_region_at.clear()
 	_groups.clear()
@@ -570,7 +718,7 @@ func _classify(r:Dictionary) -> void:
 		if complete and tiles>best:
 			best=tiles; winner=id
 	if winner!="":
-		r.type=winner; r.name=SOURCE.RECIPES[winner][0]
+		r.type=winner; r.name="设施区" if data.get("blank_start",false) else SOURCE.RECIPES[winner][0]
 		r.purity=roundi(100.0*best/maxi(used,1))
 		r.factor=maxf(0.5,float(r.purity)/100.0)
 		if winner=="cargo":
@@ -578,7 +726,7 @@ func _classify(r:Dictionary) -> void:
 		else:
 			r.bonus="%s +%d%%"%[SOURCE.RECIPES[winner][2],roundi(float(SOURCE.RECIPES[winner][3])*r.factor)]
 	elif used>0 or not r.modules.is_empty():
-		r.type="storage";r.name="杂物间";r.bonus="设施耗电 +10%"
+		r.type="storage";r.name="设施区" if data.get("blank_start",false) else "杂物间";r.bonus="设备独立运行" if data.get("blank_start",false) else "设施耗电 +10%"
 	elif r.cells.has("2,4"):
 		r.type="corridor";r.name="公共走廊";r.bonus="连接舱室"
 	if not _groups.has(r.type): _groups[r.type]=[]
@@ -609,6 +757,17 @@ func _flood(start:Vector2i,cells:Dictionary,taken:Dictionary,doors:Dictionary,al
 			seen[k]=pk;queue.append(other)
 	return {"end":"","seen":seen}
 
+func _nearest_free_cell(cells:Dictionary,occupied:Dictionary,origin:Vector2i) -> Vector2i:
+	var best:=Vector2i(-9999,-9999)
+	var distance:=INF
+	for key:String in cells:
+		if cells[key] not in ["floor","door"] or occupied.has(key):continue
+		var point:=_coord(key)
+		var measured:=origin.distance_squared_to(point)
+		if measured<distance:
+			best=point;distance=measured
+	return best
+
 func door_axis(cell:Vector2i) -> Vector2i:
 	return _door_axes.get(_key(cell.x,cell.y),Vector2i.ZERO)
 
@@ -629,6 +788,10 @@ func path_to(index:int,x:int,y:int) -> Array:
 
 func _perimeter(m:Dictionary) -> Dictionary:
 	var targets:={}
+	var controlled:=operation_cells(m)
+	if not controlled.is_empty():
+		for cell in controlled:targets[_key(cell.x,cell.y)]=true
+		return targets
 	for dx in int(m.w):
 		targets[_key(int(m.x)+dx,int(m.y)-1)]=true
 		targets[_key(int(m.x)+dx,int(m.y)+int(m.h))]=true
@@ -710,6 +873,7 @@ func _patch(action:String,payload:Dictionary) -> Dictionary:
 				break
 		if not exposed:return _deny("只能从外缘逐格裁切船体。")
 		if _taken.has(key):return _deny("请先移走这格上的设备。")
+		if operation_owner(x,y)>=0:return _deny("这格是设备的操作区，移走设备后才能裁切。")
 		patch.tiles.append({"key":key,"before":data.cells[key],"after":"","door_before":data.doors.get(key,false),"door_after":false})
 		patch["decor_before"]=[]
 		patch["decor_after"]=[]
@@ -727,16 +891,23 @@ func _patch(action:String,payload:Dictionary) -> Dictionary:
 			if data.cells.has(k): continue
 			added[k]=true
 		if added.is_empty(): return _deny("这些格已经有船体。")
+		if data.cells.is_empty() and added.size()<data.crew.size():return _deny("第一块甲板至少需要 %d 格，供三名船员落脚。"%data.crew.size())
 		if data.cells.size()+added.size()>LIMITS.max_cells: return _deny("已达到船体面积上限。")
 		# Seed each new component that touches the old hull, then flood only
 		# through the requested tiles. Corner contact is intentionally excluded.
 		var reached:={}
 		var queue:Array[Vector2i]=[]
-		for k:String in added:
-			var p:=_coord(k)
-			for d:Vector2i in DIRECTIONS:
-				if data.cells.has(_key(p.x+d.x,p.y+d.y)):
-					queue.append(p); reached[k]=true; break
+		if data.cells.is_empty():
+			var first_key:String=added.keys()[0]
+			var first_point:=_coord(first_key)
+			queue.append(first_point)
+			reached[first_key]=true
+		else:
+			for k:String in added:
+				var p:=_coord(k)
+				for d:Vector2i in DIRECTIONS:
+					if data.cells.has(_key(p.x+d.x,p.y+d.y)):
+						queue.append(p); reached[k]=true; break
 		var at:=0
 		while at<queue.size():
 			var p:=queue[at];at+=1
@@ -744,7 +915,7 @@ func _patch(action:String,payload:Dictionary) -> Dictionary:
 				var next:=p+d;var k:=_key(next.x,next.y)
 				if added.has(k) and not reached.has(k):
 					reached[k]=true;queue.append(next)
-		if reached.size()!=added.size(): return _deny("新增船体必须与现有甲板相邻相连。")
+		if reached.size()!=added.size(): return _deny("新增甲板必须连成同一片船体。")
 		for k:String in added:
 			patch.tiles.append({"key":k,"before":"","after":"floor","door_before":false,"door_after":false})
 		var covered:Array=[]
@@ -768,7 +939,9 @@ func _patch(action:String,payload:Dictionary) -> Dictionary:
 			for c in data.crew:
 				if c.job!="" and int(c.target.get("uid",-2))==int(patch.before.uid): return _deny("船员正在使用这个模块，请先结束工作。")
 		if action=="remove":
-			patch.cost=-ceili(float(blueprints[patch.before.id].cost)*0.5)
+			if patch.before.get("stocked",false):
+				patch["stock_restore"]=str(patch.before.id)
+			else:patch.cost=-ceili(float(blueprints[patch.before.id].cost)*0.5)
 			return patch
 		var id:String=str(payload.get("module","")) if action=="install" else str(patch.before.id)
 		if not blueprints.has(id): return _deny("请选择一个模块。")
@@ -778,12 +951,25 @@ func _patch(action:String,payload:Dictionary) -> Dictionary:
 		var mod:Dictionary=patch.before.duplicate(true)
 		if mod.is_empty(): mod={"uid":int(data.next_uid),"id":id,"broken":false}
 		mod.x=point.x;mod.y=point.y;mod.w=dim.x;mod.h=dim.y;mod.rot=rot
+		var stocked:=action=="install" and module_stock_count(id)>0
+		if stocked:mod["stocked"]=true
+		var own_uid:=int(mod.get("uid",-1))
 		if not patch.before.is_empty() and mod==patch.before: return _deny("模块已经在这里。")
 		for y in dim.y:
 			for x in dim.x:
 				var k:=_key(point.x+x,point.y+y)
 				if data.cells.get(k,"")!="floor": return _deny("模块必须完整落在地板上，不能覆盖墙、门或太空。")
 				if _taken.has(k) and int(_taken[k])!=index: return _deny("模块占地重叠。")
+				var owner:=operation_owner(point.x+x,point.y+y)
+				if owner>=0 and owner!=own_uid:return _deny("设备不能占用其他设备的操作区。")
+		var controlled:=operation_cells(mod)
+		for cell in controlled:
+			if not _in_bounds(cell):return _deny("设备的操作区超出建造边界。")
+			var key:=_key(cell.x,cell.y)
+			if data.cells.get(key,"")!="floor":return _deny("设备朝向的那一侧必须保留 2 格可通行甲板作为操作区。")
+			if _taken.has(key) and int(_taken[key])!=index:return _deny("操作区不能放置其他设备。")
+			var zone_owner:=operation_owner(cell.x,cell.y)
+			if zone_owner>=0 and zone_owner!=own_uid:return _deny("两台设备的操作区不能重叠，请旋转或移开其中一台。")
 		patch.after=mod
 		if action=="install":
 			var builder:int=int(payload.index) if payload.has("index") else best_builder(id,mod)
@@ -793,11 +979,16 @@ func _patch(action:String,payload:Dictionary) -> Dictionary:
 			if builder<0 or builder>=data.crew.size():return _deny("施工员不存在。")
 			var issue:=builder_issue(id,builder)
 			if issue!="":return _deny(issue)
-			var pay:Variant=payload.get("payment",data.build_payment)
-			if pay not in ["parts","materials"]:return _deny("请选择零件或原料施工。")
-			patch.after["site"]=_new_site(builder,id,pay)
-			if pay=="materials":patch["material_cost"]=build_cost("install",id,1,"materials")
-			else:patch.cost=int(blueprints[id].cost)
+			var combined:Dictionary=build_cost("install",id,1,"combined")
+			if stocked:
+				patch["stock_id"]=id
+				patch.cost=0
+			else:
+				patch.cost=int(combined.get("parts",0))
+				var raw:=combined.duplicate(true)
+				raw.erase("parts")
+				patch["material_cost"]=raw
+				if not preflight_build():patch.after["site"]=_new_site(builder,id,"combined")
 		return patch
 	if action not in ["wall","door","erase","toggle_door"]: return _deny("未知的施工操作。")
 	if not payload.has_all(["x","y"]): return _deny("请选择一个格子。")
@@ -805,6 +996,7 @@ func _patch(action:String,payload:Dictionary) -> Dictionary:
 	var old:String=data.cells.get(k,"")
 	if old=="": return _deny("先在这格铺设船体。")
 	if _taken.has(k): return _deny("先移走这格上的模块。")
+	if action in ["wall","door"] and operation_owner(int(payload.x),int(payload.y))>=0:return _deny("操作区必须保持空置，不能修建墙体或舱门。")
 	var next:=old
 	var door_before:bool=bool(data.doors.get(k,false))
 	var door_after:=false
@@ -906,24 +1098,32 @@ func _layout_error(patch:Dictionary,reverse:bool=false) -> String:
 	var doors:Dictionary=data.doors.duplicate()
 	var list:Array=data.modules.duplicate()
 	_apply_to(cells,doors,list,patch,reverse)
+	if not reverse and patch.action=="hull" and data.cells.is_empty():
+		return ""
 	if patch.action=="trim" and not reverse:
 		if cells.is_empty() or ShipBlueprint._component(cells,cells.keys()[0]).size()!=cells.size():return "裁切会使船体断开，请保留相连的主结构。"
 	var occupied:=_occupancy(list)
 	occupied.merge(_reserved)
+	var crew_points:Array[Vector2i]=[]
+	for c in data.crew:
+		var point:=Vector2i(roundi(c.x),roundi(c.y))
+		if preflight_build() and (occupied.has(_key(point.x,point.y)) or cells.get(_key(point.x,point.y),"") not in ["floor","door"]):
+			var replacement:=_nearest_free_cell(cells,occupied,point)
+			if replacement.x==-9999:return "没有空余甲板供船员避让设备。"
+			point=replacement
+		crew_points.append(point)
 	if patch.action=="install" and not reverse:
 		var site:Dictionary=patch.after
-		var c:Dictionary=data.crew[int(site.site.builder)]
 		var goal:=_perimeter(site)
-		var route:=_flood(Vector2i(roundi(c.x),roundi(c.y)),cells,occupied,doors,false,goal)
-		if route.end=="":return "施工员到不了该设备的操作位，请先打开舱门。"
-	for c in data.crew:
-		var k:=_key(roundi(c.x),roundi(c.y))
+		var route:=_flood(crew_points[0],cells,occupied,doors,false,goal)
+		if route.end=="":return "船员到不了该设备的操作位，请保持设备旁有可通行甲板。"
+	for point in crew_points:
+		var k:=_key(point.x,point.y)
 		if occupied.has(k) or cells.get(k,"") not in ["floor","door"]: return "船员正站在施工位置，请先移动船员。"
 		if cells.get(k)=="door" and not doors.get(k,true): return "船员位于门槛，暂时不能关门。"
-	var c:Dictionary=data.crew[0]
-	var seen:Dictionary=_flood(Vector2i(roundi(c.x),roundi(c.y)),cells,occupied,doors,true).seen
-	for other in data.crew:
-		if not seen.has(_key(roundi(other.x),roundi(other.y))): return "施工会将船员永久隔离，请留出通道或安装舱门。"
+	var seen:Dictionary=_flood(crew_points[0],cells,occupied,doors,true).seen
+	for point in crew_points:
+		if not seen.has(_key(point.x,point.y)): return "施工会将船员永久隔离，请留出通道或安装舱门。"
 	for m in list:
 		var usable:=false
 		for k in _perimeter(m):
@@ -985,6 +1185,14 @@ func _command(action:String,payload:Dictionary) -> bool:
 		if not data.paused:_dispatch_duties()
 		return true
 	if action=="cancel_build":return _cancel_site(int(payload.get("uid",-1)))
+	if action=="start_time":
+		if not data.get("shipboard_work",false) or data.get("time_started",true):return _reject("当前航程不需要重新启动首航时钟。")
+		var reason:=time_ready_reason()
+		if reason!="":return _reject(reason)
+		data.time_started=true
+		data.paused=false
+		_notice("首航时钟开始流动。世代第 %d 年，第 1 月，第 1 日。" % int(Calendar.parts(float(data.calendar_seconds)).year))
+		return true
 	if action=="craft":
 		var issue:=DockWorkshop.craft_error(data,payload.get("recipe"))
 		if issue!="":return _reject(issue)
@@ -1005,7 +1213,16 @@ func _command(action:String,payload:Dictionary) -> bool:
 		if data.get("shipboard_work",false) and reverse and patch.action=="move_module":
 			return _queue_haul({"before":patch.after,"after":patch.before},patch.get("instance_id",""))
 		var air:=_air_map()
+		var seed_hull:bool=not reverse and patch.action=="hull" and data.cells.is_empty()
 		_apply_to(data.cells,data.doors,data.modules,patch,reverse)
+		if seed_hull:_place_crews_on_first_deck()
+		elif preflight_build():_relocate_crews_for_preflight()
+		if patch.has("stock_id"):
+			var stock_id:String=str(patch.stock_id)
+			data.module_stock[stock_id]=maxi(0,module_stock_count(stock_id)+(-1 if not reverse else 1))
+		if patch.has("stock_restore"):
+			var restored_id:String=str(patch.stock_restore)
+			data.module_stock[restored_id]=maxi(0,module_stock_count(restored_id)+(1 if not reverse else -1))
 		_apply_fittings(patch,reverse)
 		data.parts-=int(patch.cost)*(-1 if reverse else 1)
 		for id in patch.get("material_cost",{}):
@@ -1015,10 +1232,11 @@ func _command(action:String,payload:Dictionary) -> bool:
 			data.history.append(patch)
 			if data.history.size()>30: data.history.pop_front()
 			if patch.action=="install": data.next_uid=int(data.next_uid)+1
+			if patch.action=="hull":data.setup.deck_built=true
 		_rebuild(air)
 		_refresh_power()
 		_replan()
-		if not reverse and action=="install":
+		if not reverse and action=="install" and patch.after.has("site"):
 			var builder:=int(patch.after.site.builder)
 			_start_build(builder)
 			_notice("%s 已接单安装%s，现场工时 %.1f 秒。"%[data.crew[builder].name,blueprints[patch.after.id].name,patch.after.site.seconds])
@@ -1040,6 +1258,9 @@ func _command(action:String,payload:Dictionary) -> bool:
 		"select":
 			data.selected=ix;return true
 		"pause":
+			if not data.get("time_started",true):
+				data.paused=true
+				return true
 			if data.has("medical_wait"):
 				Medical.stop_wait(data,"clock_changed")
 				data.paused=true
@@ -1195,7 +1416,9 @@ func _cancel_site(uid:int) -> bool:
 	if idx<0 or not data.modules[idx].has("site"):return _reject("这里没有可取消的施工。")
 	var module:Dictionary=data.modules[idx]
 	var bill:=build_cost("install",module.id,1,module.site.payment)
-	if module.site.payment=="materials" and not DockWorkshop.can_receive(data.materials,bill):return _reject("货舱已满，无法退还原料。")
+	var raw_bill:=bill.duplicate(true)
+	raw_bill.erase("parts")
+	if module.site.payment in ["materials","combined"] and not DockWorkshop.can_receive(data.materials,raw_bill):return _reject("货舱已满，无法退还原料。")
 	var air:=_air_map()
 	data.modules.remove_at(idx)
 	for i in range(data.history.size()-1,-1,-1):
@@ -1318,7 +1541,6 @@ func _refresh_power() -> void:
 				r.air_output+=20.0*(1.0+0.2*r.factor if r.type=="life" else 1.0)*(0.45 if data.get("filter_dirty",false) else 1.0)
 			var demand:float=DRAW.get(m.id,0.0)
 			if r.type=="life" and m.id in ["oxygen","recycler"]: demand*=1.0-0.1*r.factor
-			if r.type=="storage": demand*=1.1
 			r.load+=demand
 		load_total+=r.load
 		output+=r.generation
@@ -1340,6 +1562,7 @@ func step(delta:float) -> void:
 	step_game_time(delta*float(data.speed))
 
 func step_game_time(seconds:float) -> void:
+	if not data.get("time_started",true):return
 	var left:=seconds
 	while left>0.0001 and not data.paused:
 		var dt:=minf(left,0.25);left-=dt;data.elapsed+=dt

@@ -34,14 +34,7 @@ static func capacity(ship:Dictionary) -> int:
 	var racks:Dictionary={}
 	for item in ship.modules:
 		if item.id=="rack" and not item.broken and not item.has("site"):racks[int(item.uid)]=true
-	var spaces:=DECK_CAPACITY
-	for room in ship.rooms:
-		if room.get("type","")!="cargo":continue
-		var count:=0
-		for uid in room.modules:
-			if racks.has(int(uid)):count+=1
-		spaces+=room_slots(int(room.area),count)
-	return spaces
+	return DECK_CAPACITY+4*racks.size()
 
 static func room_slots(area:int,racks:int) -> int:
 	return mini(area,4*racks) if racks>=2 else 0

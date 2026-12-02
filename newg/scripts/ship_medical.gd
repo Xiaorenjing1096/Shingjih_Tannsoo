@@ -50,7 +50,7 @@ static func bed_room(model, person: Dictionary) -> Dictionary:
 	if model.data.get("hauls", {}).has(str(int(bed.uid))):
 		return {}
 	var room: Dictionary = model.room_at(int(bed.x), int(bed.y))
-	if bed.id == "medbed" and not bed.broken and not bed.has("site") and room.get("type") == "med" and room.get("powered", false):
+	if bed.id == "medbed" and not bed.broken and not bed.has("site") and room.get("powered", false):
 		return room
 	return {}
 
@@ -61,19 +61,17 @@ static func _choose_bed(model, index: int) -> void:
 	patient.target = {}
 	patient.path = []
 	var shortest: Variant = null
-	for room in model.data.rooms:
-		if room.type != "med" or not room.powered:
+	for bed in model.data.modules:
+		if bed.id != "medbed" or bed.broken or bed.has("site") or model.data.get("hauls", {}).has(str(int(bed.uid))):
 			continue
-		for uid in room.modules:
-			var bed: Dictionary = model.data.modules[model._module_index(int(uid), model.data.modules)]
-			if bed.id != "medbed" or bed.broken or model.data.get("hauls", {}).has(str(int(uid))):
-				continue
-			if model.data.crew.any(func(c): return c.has("care") and int(c.target.get("uid", -1)) == int(uid)):
-				continue
-			var path: Variant = model._path(index, model._perimeter(bed))
-			if path != null and (shortest == null or path.size() < shortest.size()):
-				shortest = path
-				patient.target = {"uid":int(uid)}
+		var room:Dictionary=model.room_at(int(bed.x),int(bed.y))
+		if not room.get("powered",false):continue
+		if model.data.crew.any(func(c): return c.has("care") and int(c.target.get("uid", -1)) == int(bed.uid)):
+			continue
+		var path: Variant = model._path(index, model._perimeter(bed))
+		if path != null and (shortest == null or path.size() < shortest.size()):
+			shortest = path
+			patient.target = {"uid":int(bed.uid)}
 	if shortest != null:
 		patient.path = shortest
 

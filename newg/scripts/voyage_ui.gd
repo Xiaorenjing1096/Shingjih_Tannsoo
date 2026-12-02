@@ -17,6 +17,7 @@ const FloatingPanels = preload("res://scripts/floating_panels.gd")
 const ShipOrders = preload("res://scripts/ship_orders_ui.gd")
 const Refits = preload("res://scripts/refit_ui.gd")
 const ShipTerminal = preload("res://scripts/ship_terminal_ui.gd")
+const Calendar = preload("res://scripts/game_calendar.gd")
 const MINT := Color("#89ddc4")
 const GOLD := Color("#f0bf72")
 const SOFT := Color("#afc1bb")
@@ -32,8 +33,8 @@ const HINTS := {
 	"decorate":"点船体外缘的亮边安装。同一边可换款式或涂装。",
 	"remove_decor":"点外缘已有的装饰进行拆除。",
 	"inspect":"点选舱室或设备查看状态。",
-	"hull":"点船体边缘相邻的太空格铺设甲板。",
-	"wall":"点空地竖起内墙。用墙划分房间，留门让船员通行。",
+	"hull":"点选甲板会铺设一格；按住鼠标拖动可一次铺成一排甲板。",
+	"wall":"点空地竖起内墙，或按住鼠标拖动一次修成一排墙。操作区不能被墙体占用。",
 	"door":"点内墙或空地安装舱门。门隔开房间，也能供船员穿行。",
 	"erase":"点内墙或舱门拆掉隔断，相邻空间会重新划分。",
 	"install":"点目标位置安装，可先旋转占地。",
@@ -95,6 +96,13 @@ func begin(fitted:bool,seed_value:int=0,dock_lesson:bool=false,ship_start:bool=f
 		mode="free_sandbox"
 		model.data.clock_phase=0.0
 	route.start(model.data,mode,seed_value)
+	if mode=="free_sandbox":
+		model.configure_blank_start()
+		route.data.baseline=model.data.cells.size()
+		model.data.time_started=false
+		model.data.paused=true
+		model.data.calendar_seconds=Calendar.START_SECONDS
+		model.data.setup={"resources_seen":false,"refit_seen":false,"deck_built":false}
 	open_chapter()
 	if ship_start:note("已收到紫砂星近轨浮标信号。可打开舰务任务接收，也可自行选航。")
 	else:note("母港正在收购铁矿。可在运单上接单并查看产地，也可自由启航。" if route.is_sandbox() else "已抵达起航港。可在「船坞服务」校准机械臂，也可直接打开星图启航。")
@@ -180,6 +188,8 @@ func advance(delta:float) -> void:
 ## One clock drives the orbital map, landing team, and inhabited deck. A medical wait
 ## can change speed mid-frame, so convert only the wall time needed for the next tick.
 func advance_free_clock(wall_seconds:float) -> bool:
+	if not model.data.get("time_started",true) or model.data.paused:return false
+	model.data.calendar_seconds=Calendar.advance(float(model.data.calendar_seconds),wall_seconds,float(model.data.speed))
 	var changed:=false
 	var remaining:=wall_seconds
 	while remaining>0.0 and not model.data.paused:
@@ -280,6 +290,8 @@ func attach_canvas(frame:Container) -> void:
 		board.cell_action.connect(func(c:Vector2i,edge:String,secondary:bool):
 			Activity.interact("ui.deck_cell", {"x":c.x, "y":c.y, "edge":edge, "secondary":secondary, "tool":tool}, cell_action.bind(c,edge,secondary)))
 		board.cell_hovered.connect(func(_c,_e,reason): hover_reason=reason)
+		board.line_action.connect(func(start:Vector2i,finish:Vector2i):
+			Activity.interact("ui.line_build",{"tool":tool,"from":[start.x,start.y],"to":[finish.x,finish.y]},line_build.bind(start,finish)))
 		board.rotation_changed.connect(func(r): rot=int(r);refresh_side(true))
 		if terminal!=null:board.connect("issue_requested",open_ship_issue)
 		sync_board()
@@ -403,6 +415,21 @@ func cell_action(cell:Vector2i,edge:String,secondary:bool) -> void:
 	elif tool!="inspect":apply_model(tool,args)
 	sync_board();refresh_side(true);update_readouts()
 	if terminal!=null and tool=="inspect":terminal.show_tile(cell)
+
+func line_build(start:Vector2i,finish:Vector2i) -> void:
+	if host.blocking_dialog() or tool not in ["hull","wall"]:return
+	var cells:Array[Vector2i]=board._line_cells(start,finish)
+	if cells.is_empty():return
+	if tool=="hull":
+		var low:Vector2i=cells[0]
+		var high:Vector2i=cells[cells.size()-1]
+		apply_model("hull",{"x":mini(low.x,high.x),"y":mini(low.y,high.y),
+			"w":absi(low.x-high.x)+1,"h":absi(low.y-high.y)+1})
+	else:
+		for cell in cells:
+			if not apply_model("wall",{"x":cell.x,"y":cell.y}):break
+	selected=cells.back()
+	sync_board();refresh_side(true);update_readouts()
 
 func select_destination(id:String) -> void:
 	if tab=="surface":site_selection=id
